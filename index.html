@@ -933,6 +933,16 @@ html.dark input[type="date"]::-webkit-calendar-picker-indicator {
 </div>
 
 <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+  <select id="pdfEntryMode" class="bg-slate-950 border border-slate-700 text-amber-400 px-3 py-2 rounded-xl text-xs md:text-sm font-semibold focus:outline-none focus:border-amber-400">
+    <option value="por_loja" selected>PDF: Por Loja</option>
+    <option value="aglutinado">PDF: Aglutinado</option>
+  </select>
+
+  <button onclick="exportSelectedEntryToPDF()" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-xl text-xs md:text-sm font-medium shadow-sm transition-all flex items-center justify-center space-x-1.5 flex-1 sm:flex-none">
+    <i class="fa-solid fa-file-pdf"></i>
+    <span>Gerar PDF</span>
+  </button>
+
   <button onclick="exportEntriesToExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs md:text-sm font-medium shadow-sm transition-all flex items-center justify-center space-x-1.5 flex-1 sm:flex-none">
     <i class="fa-solid fa-file-excel"></i>
     <span>Exportar Notas</span>
@@ -990,9 +1000,6 @@ html.dark input[type="date"]::-webkit-calendar-picker-indicator {
 </thead>
 <tbody id="entryDetailTableBody" class="divide-y divide-slate-800 text-slate-200">
 <tr><td colspan="6" class="p-4 text-center text-slate-500">Selecione uma nota/pedido.</td></tr>
-</tbody>
-<tbody id="entryDetailTableBody" class="divide-y divide-slate-800 text-slate-200">
-<tr><td colspan="5" class="p-4 text-center text-slate-500">Selecione uma nota/pedido.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2735,6 +2742,433 @@ function exportDashOutOfStockToExcel() {
   exportToExcelFile(exportData, "produtos_vendidos_sem_estoque", "Ruptura");
 }
 
+function exportSelectedEntryToPDF() {
+    if (!globalEntries || globalEntries.length === 0) {
+        alert("Nenhuma nota ou pedido cadastrado para gerar PDF.");
+        return;
+    }
+    const pedidoAlvo = selectedOrderKey || String(globalEntries[0].pedido || '').trim();
+    const modo = document.getElementById('pdfEntryMode') ? document.getElementById('pdfEntryMode').value : 'por_loja';
+    exportSingleEntryToPDF(pedidoAlvo, modo, null);
+}
+
+function exportSelectedEntryToPDF() {
+    if (!globalEntries || globalEntries.length === 0) {
+        alert("Nenhuma nota ou pedido cadastrado para gerar PDF.");
+        return;
+    }
+    const pedidoAlvo = selectedOrderKey || String(globalEntries[0].pedido || '').trim();
+    const modo = document.getElementById('pdfEntryMode') ? document.getElementById('pdfEntryMode').value : 'por_loja';
+    exportSingleEntryToPDF(pedidoAlvo, modo, null);
+}
+
+function exportSingleEntryToPDF(numPedido, modoForcado = null, event = null) {
+    if (event) event.stopPropagation();
+
+    const itensPedido = globalEntries.filter(
+        item => String(item.pedido || '').trim() === String(numPedido).trim()
+    );
+
+    if (!itensPedido || itensPedido.length === 0) {
+        alert(`Nenhum item encontrado para o pedido #${numPedido}.`);
+        return;
+    }
+
+    const modo = modoForcado || (document.getElementById('pdfEntryMode') ? document.getElementById('pdfEntryMode').value : 'por_loja');
+    const fornecedor = itensPedido[0].fornecedor || 'Não informado';
+    const dataPedido = itensPedido[0].data
+        ? itensPedido[0].data.split('-').reverse().join('/')
+        : new Date().toLocaleDateString('pt-BR');
+    const dataEmissao = new Date().toLocaleString('pt-BR');
+
+    const escHtml = (str) => String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    let totalQtdGeral = 0;
+    let totalValorGeral = 0;
+    itensPedido.forEach(it => {
+        const q = Number(it.qtd) || 0;
+        const u = Number(it.precoUnit) || 0;
+        totalQtdGeral += q;
+        totalValorGeral += q * u;
+    });
+
+    let corpoRelatorioHtml = '';
+
+    if (modo === 'aglutinado') {
+        const mapaAglutinado = {};
+        itensPedido.forEach(it => {
+            const ean = String(it.ean || '').trim();
+            const prod = String(it.produto || 'Não informado').trim();
+            const chave = `${ean}___${prod.toUpperCase()}`;
+            const qtd = Number(it.qtd) || 0;
+            const unit = Number(it.precoUnit) || 0;
+            const sub = qtd * unit;
+
+            if (!mapaAglutinado[chave]) {
+                mapaAglutinado[chave] = {
+                    ean: ean || '-',
+                    produto: prod,
+                    qtdTotal: 0,
+                    valorTotal: 0
+                };
+            }
+            mapaAglutinado[chave].qtdTotal += qtd;
+            mapaAglutinado[chave].valorTotal += sub;
+        });
+
+        const linhasAglutinadas = Object.values(mapaAglutinado).sort((a, b) =>
+            a.produto.localeCompare(b.produto, 'pt-BR')
+        );
+
+        const rowsHtml = linhasAglutinadas.map((item, idx) => {
+            const precoMedio = item.qtdTotal > 0 ? item.valorTotal / item.qtdTotal : 0;
+            return `
+                <tr>
+                    <td class="center muted">${idx + 1}</td>
+                    <td class="mono">${escHtml(item.ean)}</td>
+                    <td class="prod-name">${escHtml(item.produto)}</td>
+                    <td class="center bold">${item.qtdTotal}</td>
+                    <td class="right">${formatCurrency(precoMedio)}</td>
+                    <td class="right bold">${formatCurrency(item.valorTotal)}</td>
+                </tr>
+            `;
+        }).join('');
+
+        corpoRelatorioHtml = `
+            <div class="section-block">
+                <div class="section-header">
+                    <span>RESUMO AGLUTINADO POR PRODUTO</span>
+                    <span>${linhasAglutinadas.length} produto(s) distintos</span>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:36px;" class="center">#</th>
+                            <th style="width:115px;">EAN</th>
+                            <th>Descrição do Produto</th>
+                            <th style="width:75px;" class="center">Qtd Total</th>
+                            <th style="width:105px;" class="right">Unit. Médio</th>
+                            <th style="width:115px;" class="right">Valor Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    } else {
+        const gruposLoja = {};
+        itensPedido.forEach(it => {
+            const loja = (it.lojaDestino || '').trim() || 'CD';
+            if (!gruposLoja[loja]) {
+                gruposLoja[loja] = { itens: [], qtdLoja: 0, valorLoja: 0 };
+            }
+            const qtd = Number(it.qtd) || 0;
+            const unit = Number(it.precoUnit) || 0;
+            gruposLoja[loja].itens.push(it);
+            gruposLoja[loja].qtdLoja += qtd;
+            gruposLoja[loja].valorLoja += qtd * unit;
+        });
+
+        const lojasOrdenadas = Object.keys(gruposLoja).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+        corpoRelatorioHtml = lojasOrdenadas.map(loja => {
+            const grupo = gruposLoja[loja];
+            const rowsHtml = grupo.itens.map((it, idx) => {
+                const qtd = Number(it.qtd) || 0;
+                const unit = Number(it.precoUnit) || 0;
+                const sub = qtd * unit;
+                return `
+                    <tr>
+                        <td class="center muted">${idx + 1}</td>
+                        <td class="mono">${escHtml(it.ean || '-')}</td>
+                        <td class="prod-name">${escHtml(it.produto)}</td>
+                        <td class="center bold">${qtd}</td>
+                        <td class="right">${formatCurrency(unit)}</td>
+                        <td class="right bold">${formatCurrency(sub)}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            return `
+                <div class="section-block">
+                    <div class="section-header">
+                        <span>LOJA DESTINO: ${escHtml(loja)}</span>
+                        <span>${grupo.itens.length} item(ns) • ${grupo.qtdLoja} un. • ${formatCurrency(grupo.valorLoja)}</span>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:36px;" class="center">#</th>
+                                <th style="width:115px;">EAN</th>
+                                <th>Descrição do Produto</th>
+                                <th style="width:70px;" class="center">Qtd</th>
+                                <th style="width:105px;" class="right">Unitário</th>
+                                <th style="width:115px;" class="right">Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${rowsHtml}
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="3" class="right bold">Subtotal ${escHtml(loja)}:</td>
+                                <td class="center bold">${grupo.qtdLoja}</td>
+                                <td></td>
+                                <td class="right bold accent">${formatCurrency(grupo.valorLoja)}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            `;
+        }).join('');
+    }
+
+    const tituloModo = modo === 'aglutinado' ? 'Aglutinado por Produto' : 'Detalhado por Loja';
+    const printWindow = window.open('', '_blank', 'width=960,height=800');
+    if (!printWindow) {
+        alert("Permita pop-ups no navegador para gerar o PDF.");
+        return;
+    }
+
+    printWindow.document.write(`
+        <!DOCTYPE html>
+        <html lang="pt-BR">
+        <head>
+            <meta charset="UTF-8">
+            <title>Pedido_${escHtml(numPedido)}_${modo}</title>
+            <style>
+                @page { size: A4 portrait; margin: 14mm; }
+                * { box-sizing: border-box; }
+                body {
+                    font-family: 'Segoe UI', Arial, sans-serif;
+                    color: #0f172a;
+                    background: #ffffff;
+                    margin: 0;
+                    padding: 0;
+                    font-size: 11px;
+                    line-height: 1.4;
+                }
+                .doc-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-start;
+                    border-bottom: 2px solid #0f172a;
+                    padding-bottom: 12px;
+                    margin-bottom: 14px;
+                }
+                .brand-title {
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: #0f172a;
+                    letter-spacing: -0.3px;
+                }
+                .brand-sub {
+                    font-size: 11px;
+                    color: #475569;
+                    margin-top: 2px;
+                }
+                .badge-mode {
+                    display: inline-block;
+                    background: #fef3c7;
+                    color: #92400e;
+                    border: 1px solid #f59e0b;
+                    font-weight: 700;
+                    font-size: 10px;
+                    padding: 3px 8px;
+                    border-radius: 6px;
+                    text-transform: uppercase;
+                }
+                .meta-grid {
+                    display: grid;
+                    grid-template-columns: repeat(4, 1fr);
+                    gap: 8px;
+                    background: #f8fafc;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 8px;
+                    padding: 10px 12px;
+                    margin-bottom: 16px;
+                }
+                .meta-item label {
+                    display: block;
+                    font-size: 9px;
+                    text-transform: uppercase;
+                    color: #64748b;
+                    font-weight: 700;
+                }
+                .meta-item span {
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: #0f172a;
+                }
+                .section-block {
+                    margin-bottom: 16px;
+                    page-break-inside: avoid;
+                }
+                .section-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    background: #0f172a;
+                    color: #ffffff;
+                    padding: 6px 10px;
+                    border-radius: 6px 6px 0 0;
+                    font-weight: 700;
+                    font-size: 11px;
+                }
+                table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    border: 1px solid #cbd5e1;
+                }
+                th {
+                    background: #f1f5f9;
+                    color: #334155;
+                    font-size: 9.5px;
+                    text-transform: uppercase;
+                    padding: 6px 8px;
+                    border-bottom: 1px solid #cbd5e1;
+                    text-align: left;
+                }
+                td {
+                    padding: 6px 8px;
+                    border-bottom: 1px solid #e2e8f0;
+                    vertical-align: middle;
+                }
+                tbody tr:nth-child(even) {
+                    background: #f8fafc;
+                }
+                tfoot td {
+                    background: #f1f5f9;
+                    border-top: 1.5px solid #94a3b8;
+                    padding: 7px 8px;
+                }
+                .prod-name { font-weight: 600; color: #0f172a; }
+                .mono { font-family: Consolas, monospace; font-size: 10px; color: #475569; }
+                .muted { color: #64748b; }
+                .bold { font-weight: 700; }
+                .center { text-align: center; }
+                .right { text-align: right; }
+                .accent { color: #047857; }
+                .grand-total-box {
+                    margin-top: 14px;
+                    border: 1.5px solid #0f172a;
+                    background: #f8fafc;
+                    border-radius: 8px;
+                    padding: 10px 14px;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    page-break-inside: avoid;
+                }
+                .grand-total-box .label {
+                    font-size: 12px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                }
+                .grand-total-box .values {
+                    font-size: 14px;
+                    font-weight: 800;
+                    color: #047857;
+                }
+                .footer-sign {
+                    margin-top: 28px;
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 24px;
+                    page-break-inside: avoid;
+                }
+                .sign-line {
+                    flex: 1;
+                    border-top: 1px solid #64748b;
+                    padding-top: 4px;
+                    text-align: center;
+                    font-size: 10px;
+                    color: #475569;
+                }
+                @media print {
+                    .no-print-bar { display: none !important; }
+                }
+                .no-print-bar {
+                    background: #1e293b;
+                    color: #fff;
+                    padding: 10px 16px;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    margin-bottom: 14px;
+                }
+                .no-print-bar button {
+                    background: #f59e0b;
+                    color: #0f172a;
+                    border: none;
+                    padding: 7px 14px;
+                    border-radius: 6px;
+                    font-weight: 700;
+                    cursor: pointer;
+                }
+            </style>
+        </head>
+        <body>
+            <div class="no-print-bar">
+                <span>Pré-visualização do PDF — Pedido #${escHtml(numPedido)} (${tituloModo})</span>
+                <button onclick="window.print()">Salvar como PDF / Imprimir</button>
+            </div>
+
+            <div class="doc-header">
+                <div>
+                    <div class="brand-title">AB Conveniências — Pedido de Compras / Entrada</div>
+                    <div class="brand-sub">Emitido em ${escHtml(dataEmissao)}</div>
+                </div>
+                <span class="badge-mode">${tituloModo}</span>
+            </div>
+
+            <div class="meta-grid">
+                <div class="meta-item">
+                    <label>Nº do Pedido</label>
+                    <span>#${escHtml(numPedido)}</span>
+                </div>
+                <div class="meta-item">
+                    <label>Fornecedor</label>
+                    <span>${escHtml(fornecedor)}</span>
+                </div>
+                <div class="meta-item">
+                    <label>Data do Pedido</label>
+                    <span>${escHtml(dataPedido)}</span>
+                </div>
+                <div class="meta-item">
+                    <label>Total Geral</label>
+                    <span>${totalQtdGeral} un. • ${formatCurrency(totalValorGeral)}</span>
+                </div>
+            </div>
+
+            ${corpoRelatorioHtml}
+
+            <div class="grand-total-box">
+                <span class="label">Total Consolidado do Pedido #${escHtml(numPedido)}</span>
+                <span class="values">${totalQtdGeral} unidades &nbsp;|&nbsp; ${formatCurrency(totalValorGeral)}</span>
+            </div>
+
+            <div class="footer-sign">
+                <div class="sign-line">Responsável pela Compra / Emissão</div>
+                <div class="sign-line">Conferência / Recebimento</div>
+            </div>
+
+            <script>
+                window.onload = function() {
+                    setTimeout(function() { window.print(); }, 250);
+                };
+            <\/script>
+        </body>
+        </html>
+    `);
+    printWindow.document.close();
+}
+
 function renderWeeklyPerformanceFourWeeks() {
     const container = document.getElementById('weeklyCardsContainer');
     const badgeProjecao = document.getElementById('projecaoBadge');
@@ -3564,15 +3998,18 @@ function renderEntries() {
             <td class="p-3 text-right font-bold text-emerald-400">${formatCurrency(ord.valorTotalNota)}</td>
             <td class="p-3 text-center">
                 <div class="flex items-center justify-center gap-1.5">
-                    <button onclick="exportSingleEntryToExcel('${ord.pedido}', event)" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-semibold transition flex items-center gap-1" title="Exportar este pedido">
-                        <i class="fa-solid fa-file-excel"></i> Exportar
+                    <button onclick="exportSingleEntryToPDF('${ord.pedido}', null, event)" class="px-2 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/30 rounded-lg text-xs font-semibold transition flex items-center gap-1" title="Gerar PDF deste pedido">
+                        <i class="fa-solid fa-file-pdf"></i> PDF
                     </button>
-                    <button onclick="excluirPedidoEntrada('${ord.pedido}', event)" class="px-2 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/30 rounded-lg text-xs font-semibold transition flex items-center gap-1" title="Excluir Pedido">
+                    <button onclick="exportSingleEntryToExcel('${ord.pedido}', event)" class="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/30 rounded-lg text-xs font-semibold transition flex items-center gap-1" title="Exportar Excel deste pedido">
+                        <i class="fa-solid fa-file-excel"></i> Excel
+                    </button>
+                    <button onclick="excluirPedidoEntrada('${ord.pedido}', event)" class="px-2 py-1 bg-slate-700/40 hover:bg-rose-600 text-slate-300 hover:text-white border border-slate-600/40 rounded-lg text-xs font-semibold transition flex items-center gap-1" title="Excluir Pedido">
                         <i class="fa-solid fa-trash-can"></i> Excluir
                     </button>
                 </div>
-            </td>
-        `;
+            </td> 
+                `;
         masterTbody.appendChild(tr);
     });
     
